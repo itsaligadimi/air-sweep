@@ -1,0 +1,13 @@
+{
+  "name": "air-sweep",
+  "version": "1.0.0",
+  "description": "Draw lines in the air with your hands; a sweeping playhead plays them as music. Webcam hand tracking + Web Audio, no backend.",
+  "type": "module",
+  "license": "MIT",
+  "author": "Ali Ghadimi",
+  "scripts": {
+    "start": "python3 -m http.server 8080",
+    "check": "for f in src/*.js; do node --check $f || exit 1; done",
+    "test": "node --test tests/*.test.js"
+  }
+}

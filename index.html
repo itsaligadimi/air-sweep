@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Air Sweep - draw music in the air</title>
+  <meta name="description" content="Draw lines in mid-air with your hands. A glowing playhead sweeps across the screen and plays every line it crosses. Browser-only, webcam hand tracking.">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <video id="video" playsinline muted></video>
+  <canvas id="stage"></canvas>
+
+  <header class="title">Air Sweep</header>
+  <div id="status" class="status" role="status"></div>
+  <div id="hint" class="hint" hidden>Pinch with both hands to draw a straight line &middot; pinch with one hand and drag to draw freehand &middot; hold a one-hand pinch on a line to delete it</div>
+
+  <div id="controls" class="controls" hidden>
+    <button id="play" title="Pause / play (Space)">Pause <kbd>Space</kbd></button>
+    <button id="undo" title="Undo last line (Z)">Undo <kbd>Z</kbd></button>
+    <button id="clear" title="Clear all lines (C)">Clear <kbd>C</kbd></button>
+    <label class="tempo" title="Sweep speed">
+      <span id="bpm">80 BPM</span>
+      <input id="tempo" type="range" min="30" max="120" step="1" value="80" aria-label="Tempo in BPM">
+    </label>
+    <select id="scale" aria-label="Scale"></select>
+    <select id="sound" aria-label="Sound">
+      <option value="marimba">Marimba</option>
+      <option value="bell">Bell</option>
+      <option value="pluck">Pluck</option>
+    </select>
+  </div>
+
+  <a class="badge" href="https://instagram.com/alighadimi.log" target="_blank" rel="noopener">
+    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.3" cy="6.7" r="0.6" fill="currentColor"/>
+    </svg>
+    <span>@alighadimi.log</span>
+  </a>
+
+  <div id="start" class="overlay">
+    <div class="card">
+      <h1>Air Sweep</h1>
+      <p>Draw lines in the air: pinch your thumb and index finger on <b>both hands</b> and pull apart for a straight line, or pinch with <b>one hand</b> and drag to draw freehand. A glowing playhead sweeps across the screen and plays every line it crosses. <b>Higher on screen is a higher note.</b></p>
+      <button id="startBtn" class="primary">Start</button>
+      <p class="small">Uses your webcam in the browser only. Nothing is uploaded.</p>
+    </div>
+  </div>
+
+  <!-- Anonymous, cookieless visit stats (self-hosted Umami). data-domains keeps local tests out. -->
+  <script defer src="https://analytics.creplory.com/script.js" data-website-id="40da553d-ef81-4f85-b078-09e4386fdd49" data-domains="itsaligadimi.github.io"></script>
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>
