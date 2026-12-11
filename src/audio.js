@@ -1,7 +1,7 @@
 /**
- * audio.js - Web Audio engine: Karplus-Strong plucks plus soft marimba and
- * bell synths, through a short echo and a reverb. `karplusStrong` is pure and
- * testable in Node.
+ * audio.js - Web Audio engine: a bowed violin voice, Karplus-Strong plucks and
+ * soft marimba and bell synths, through a short echo and a reverb.
+ * `karplusStrong` is pure and testable in Node.
  */
 
 /**
@@ -47,6 +47,8 @@ export class AudioEngine {
     this.cache = new Map();
     this.voices = 0;
     this.maxVoices = maxVoices;
+    this.bows = new Map(); // owner key (a line) -> BowedVoice
+    this.maxBows = 10;
   }
 
   /** Create the context. Must be called from a user gesture (the Start button). */
@@ -194,5 +196,165 @@ export class AudioEngine {
         }
       };
     }
+  }
+
+  // ---- Bowed violin ---------------------------------------------------------
+
+  /** A 2 s loop of soft noise used as bow "scratch", shared by all bowed voices. */
+  getNoiseBuffer() {
+    if (!this.noiseBuf) {
+      const len = this.ctx.sampleRate * 2;
+      this.noiseBuf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+      const d = this.noiseBuf.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    }
+    return this.noiseBuf;
+  }
+
+  /**
+   * Start (or restart) a bowed note for `key`. Returns the voice so the caller
+   * can glide it. If too many are sounding, the oldest is faded out first.
+   */
+  bowStart(key, freq, velocity = 0.8) {
+    if (!this.ctx) return null;
+    const old = this.bows.get(key);
+    if (old) old.release(0.05);
+    if (this.bows.size >= this.maxBows) {
+      const [k, v] = this.bows.entries().next().value; // Map keeps insertion order: oldest first
+      v.release(0.06);
+      this.bows.delete(k);
+    }
+    const voice = new BowedVoice(this, freq, velocity);
+    this.bows.set(key, voice);
+    voice.onDone = () => { if (this.bows.get(key) === voice) this.bows.delete(key); };
+    return voice;
+  }
+
+  /** Glide a sounding bowed note to a new pitch (legato along a stroke). */
+  bowGlide(key, freq) {
+    const v = this.bows.get(key);
+    if (v && !v.released) v.glide(freq);
+  }
+
+  bowRelease(key, time = 0.22) {
+    const v = this.bows.get(key);
+    if (v) { v.release(time); this.bows.delete(key); }
+  }
+
+  bowReleaseAll(time = 0.15) {
+    for (const v of this.bows.values()) v.release(time);
+    this.bows.clear();
+  }
+
+  isBowing(key) { return this.bows.has(key); }
+}
+
+/**
+ * One bowed violin note: two slightly detuned sawtooth oscillators (the
+ * string) through three bandpass filters that imitate the resonances of a
+ * violin body (~300 Hz, ~1 kHz, ~3 kHz), plus a little filtered noise for the
+ * bow's scratch. The bow attack is a ~90 ms swell, the note holds while bowed,
+ * and a 5.5 Hz vibrato fades in after ~180 ms like a player adding it.
+ */
+class BowedVoice {
+  constructor(engine, freq, velocity) {
+    const ctx = engine.ctx;
+    this.ctx = ctx;
+    this.released = false;
+    const t0 = ctx.currentTime;
+    this.level = 0.16 + 0.14 * velocity;
+
+    this.env = ctx.createGain();
+    this.env.gain.setValueAtTime(0.0001, t0);
+    this.env.gain.linearRampToValueAtTime(this.level, t0 + 0.09);
+    this.env.connect(engine.input);
+
+    // Body: parallel formants plus a quiet dry path so the tone stays full.
+    const body = ctx.createGain();
+    body.gain.value = 1;
+    const dry = ctx.createGain();
+    dry.gain.value = 0.35;
+    body.connect(dry);
+    dry.connect(this.env);
+    for (const [f, q, g] of [[300, 2.2, 1.0], [1000, 2.5, 0.8], [3000, 3, 0.5]]) {
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = f;
+      bp.Q.value = q;
+      const bg = ctx.createGain();
+      bg.gain.value = g;
+      body.connect(bp);
+      bp.connect(bg);
+      bg.connect(this.env);
+    }
+    // Tame the very top of the saw so it isn't harsh.
+    const warm = ctx.createBiquadFilter();
+    warm.type = 'lowpass';
+    warm.frequency.value = 5500;
+    warm.connect(body);
+
+    this.oscs = [];
+    for (const cents of [-6, 6]) {
+      const o = ctx.createOscillator();
+      o.type = 'sawtooth';
+      o.frequency.value = freq;
+      o.detune.value = cents;
+      const og = ctx.createGain();
+      og.gain.value = 0.5;
+      o.connect(og);
+      og.connect(warm);
+      o.start(t0);
+      this.oscs.push(o);
+    }
+
+    // Delayed vibrato: LFO -> depth gain (in cents) -> oscillator detune.
+    this.lfo = ctx.createOscillator();
+    this.lfo.frequency.value = 5.5;
+    this.vibDepth = ctx.createGain();
+    this.vibDepth.gain.setValueAtTime(0, t0);
+    this.vibDepth.gain.setValueAtTime(0, t0 + 0.18);
+    this.vibDepth.gain.linearRampToValueAtTime(7, t0 + 0.6); // ~7 cents
+    this.lfo.connect(this.vibDepth);
+    for (const o of this.oscs) this.vibDepth.connect(o.detune);
+    this.lfo.start(t0);
+
+    // Bow noise: band-limited hiss that follows the same envelope.
+    this.noise = ctx.createBufferSource();
+    this.noise.buffer = engine.getNoiseBuffer();
+    this.noise.loop = true;
+    const nf = ctx.createBiquadFilter();
+    nf.type = 'bandpass';
+    nf.frequency.value = 2500;
+    nf.Q.value = 0.8;
+    const ng = ctx.createGain();
+    ng.gain.value = 0.06;
+    this.noise.connect(nf);
+    nf.connect(ng);
+    ng.connect(this.env);
+    this.noise.start(t0);
+  }
+
+  /** Slide to a new pitch over ~60 ms, so a stroke's melody is legato. */
+  glide(freq) {
+    const t = this.ctx.currentTime;
+    for (const o of this.oscs) o.frequency.setTargetAtTime(freq, t, 0.025);
+  }
+
+  /** Smooth fade-out, then stop and disconnect everything (no clicks, no leaks). */
+  release(time = 0.22) {
+    if (this.released) return;
+    this.released = true;
+    const t = this.ctx.currentTime;
+    const g = this.env.gain;
+    g.cancelScheduledValues(t);
+    g.setValueAtTime(Math.max(g.value, 0.0001), t);
+    g.linearRampToValueAtTime(0.0001, t + time);
+    const end = t + time + 0.02;
+    for (const o of [...this.oscs, this.lfo]) o.stop(end);
+    this.noise.stop(end);
+    this.oscs[0].onended = () => {
+      this.env.disconnect();
+      if (this.onDone) this.onDone();
+    };
   }
 }

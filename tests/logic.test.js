@@ -4,10 +4,11 @@ import assert from 'node:assert/strict';
 import {
   advancePlayhead, sweepRanges, lineEvents, acceptEvents, retriggerWindow, eventTime,
   bpmToLoopMs, loopMsToBpm, addStrokePoint, polylineLength,
+  verticalCrossings, bowDecision, verticalBowMs,
 } from '../src/sequencer.js';
 import { buildNotes, yToIndex } from '../src/music.js';
 import { pointPolylineDistance } from '../src/geometry.js';
-import { LineStore } from '../src/lines.js';
+import { LineStore, pitchColor } from '../src/lines.js';
 import { karplusStrong } from '../src/audio.js';
 
 const near = (a, b, eps = 1e-9) => Math.abs(a - b) < eps;
@@ -159,4 +160,47 @@ test('pointPolylineDistance and LineStore.nearest', () => {
 test('Karplus-Strong still renders finite audio', () => {
   const { samples } = karplusStrong(440, 44100, 0.2);
   assert.ok(samples.every(Number.isFinite));
+});
+
+test('verticalCrossings: height where the playhead meets a diagonal, and none outside it', () => {
+  const line = [{ x: 0.2, y: 0.2 }, { x: 0.6, y: 0.6 }];
+  const c = verticalCrossings(line, 0.4);
+  assert.equal(c.ys.length, 1);
+  assert.ok(Math.abs(c.ys[0] - 0.4) < 1e-9);
+  assert.ok(c.inside);
+  assert.ok(!verticalCrossings(line, 0.7).inside);
+});
+
+test('verticalCrossings: a folded stroke meets the playhead at several heights', () => {
+  const zig = [{ x: 0.1, y: 0.8 }, { x: 0.5, y: 0.2 }, { x: 0.2, y: 0.1 }, { x: 0.6, y: 0.9 }];
+  assert.ok(verticalCrossings(zig, 0.3).ys.length >= 2);
+});
+
+test('bowDecision: start, glide along the line, release after it', () => {
+  const line = { pts: [{ x: 0.2, y: 0.2 }, { x: 0.6, y: 0.6 }], bowHeld: false };
+  assert.equal(bowDecision(line, 0.1, 0.09, 0, 0.3).action, null);
+  const st = bowDecision(line, 0.3, 0.29, 0, 0.3);
+  assert.equal(st.action, 'start');
+  line.bowHeld = true; line.bowY = st.y;
+  const g = bowDecision(line, 0.5, 0.49, 0, 0.3);
+  assert.equal(g.action, 'glide');
+  assert.ok(g.y > st.y);
+  assert.equal(bowDecision(line, 0.65, 0.64, 0, 0.3).action, 'release');
+});
+
+test('bowDecision: a vertical line is not started by position (it gets a timed note)', () => {
+  const line = { pts: [{ x: 0.5, y: 0.2 }, { x: 0.5, y: 0.8 }], bowHeld: false };
+  assert.equal(bowDecision(line, 0.5, 0.49, 0, 0.3).action, null);
+  line.bowHeld = true; line.bowUntil = 500;
+  assert.equal(bowDecision(line, 0.7, 0.69, 100, 0.3).action, null); // still holding
+  assert.equal(bowDecision(line, 0.7, 0.69, 600, 0.3).action, 'release'); // time is up
+  assert.ok(verticalBowMs(0.5) > verticalBowMs(0.1));
+});
+
+test('pitchColor: low is violet-blue, high is amber, clamped', () => {
+  const lo = pitchColor(0), hi = pitchColor(1);
+  assert.ok(lo[2] > lo[0]);
+  assert.ok(hi[0] > hi[2]);
+  assert.deepEqual(pitchColor(-1), lo);
+  assert.deepEqual(pitchColor(2), hi);
 });

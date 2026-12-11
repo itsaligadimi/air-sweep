@@ -9,7 +9,7 @@ import { SCALES, buildNotes, yToIndex } from './music.js';
 import { dist } from './geometry.js';
 import {
   advancePlayhead, sweepRanges, lineEvents, acceptEvents, bpmToLoopMs, loopMsToBpm,
-  addStrokePoint, polylineLength,
+  addStrokePoint, polylineLength, verticalCrossings, bowDecision, verticalBowMs,
 } from './sequencer.js';
 import * as analytics from './analytics.js';
 
@@ -27,7 +27,7 @@ const audio = new AudioEngine();
 const store = new LineStore();
 const tracker = new HandTracker();
 let notes = buildNotes('pentatonicMinor');
-let instrument = 'marimba';
+let instrument = 'violin';
 let loopMs = bpmToLoopMs(80);
 let playing = true;
 let pos = 0; // playhead position 0..1
@@ -200,12 +200,16 @@ function processHands(slots, now) {
   return preview;
 }
 
-/** Advance the playhead and play every line it crossed this frame. */
-function sweep(now, dt) {
-  if (!playing) return;
-  const prev = pos;
-  pos = advancePlayhead(pos, Math.min(dt, 100), loopMs);
-  const ranges = sweepRanges(prev, pos);
+/** Mark a line as hit and show its note name at the hit point. */
+function showHit(line, x, y, name, now) {
+  store.hit(line, x * W, y * H, now);
+  labels.push({ t: now, x: x * W, y: y * H, name });
+  stats.notes++;
+  analytics.notePlayed();
+}
+
+/** Plucked instruments: one note each time the playhead first touches the line. */
+function sweepPlucked(ranges, now) {
   for (const line of store.lines) {
     const events = lineEvents(line.pts, ranges);
     if (!events.length) continue;
@@ -216,12 +220,72 @@ function sweep(now, dt) {
       // Longer lines ring longer: it makes a big gesture feel weightier than a flick.
       const ring = Math.min(1, store.lengthNorm(line, W, H) / 0.5);
       audio.play(note.freq, 0.8, instrument, ring);
-      store.hit(line, e.x * W, e.y * H, now);
-      labels.push({ t: now, x: e.x * W, y: e.y * H, name: note.name });
-      stats.notes++;
-      analytics.notePlayed();
+      showHit(line, e.x, e.y, note.name, now);
     }
   }
+}
+
+/**
+ * Violin: each line holds a bowed note while the playhead travels along it,
+ * gliding in pitch as the stroke rises and falls, and releases when the
+ * playhead leaves. Near-vertical lines get a timed note instead.
+ */
+function sweepBowed(ranges, now, prevPos) {
+  const live = new Set();
+  for (const line of store.lines) {
+    live.add(line.id);
+    line.bowHeld = audio.isBowing(line.id);
+    const len = store.lengthNorm(line, W, H);
+    const d = bowDecision(line, pos, prevPos, now, len);
+    if (d.action === 'start') {
+      const note = notes[yToIndex(d.y, notes.length)];
+      audio.bowStart(line.id, note.freq, 0.85);
+      line.bowY = d.y;
+      line.noteIdx = yToIndex(d.y, notes.length);
+      line.sounding = true;
+      showHit(line, pos, d.y, note.name, now);
+    } else if (d.action === 'glide') {
+      const idx = yToIndex(d.y, notes.length);
+      line.bowY = d.y;
+      if (idx !== line.noteIdx) {
+        line.noteIdx = idx;
+        audio.bowGlide(line.id, notes[idx].freq);
+        showHit(line, pos, d.y, notes[idx].name, now);
+      }
+    } else if (d.action === 'release') {
+      audio.bowRelease(line.id);
+      line.sounding = false;
+    }
+
+    // Timed note for a (near-)vertical line: start when the playhead passes it.
+    const c = verticalCrossings(line.pts, pos);
+    if (c.maxX - c.minX < 0.01 && !line.bowHeld && lineEvents(line.pts, ranges).length) {
+      const y = line.pts.reduce((a, p) => a + p.y, 0) / line.pts.length;
+      const note = notes[yToIndex(y, notes.length)];
+      audio.bowStart(line.id, note.freq, 0.85);
+      line.bowUntil = now + verticalBowMs(len);
+      line.sounding = true;
+      showHit(line, c.minX, y, note.name, now);
+    }
+    // End a timed note when its time is up.
+    if (line.bowUntil && now >= line.bowUntil && audio.isBowing(line.id) && c.maxX - c.minX < 0.01) {
+      audio.bowRelease(line.id);
+      line.bowUntil = 0;
+      line.sounding = false;
+    }
+  }
+  // Lines that were deleted while sounding must go quiet.
+  for (const id of [...audio.bows.keys()]) if (!live.has(id)) audio.bowRelease(id);
+}
+
+/** Advance the playhead and play every line it touches this frame. */
+function sweep(now, dt) {
+  if (!playing) return;
+  const prev = pos;
+  pos = advancePlayhead(pos, Math.min(dt, 100), loopMs);
+  const ranges = sweepRanges(prev, pos);
+  if (instrument === 'violin') sweepBowed(ranges, now, prev);
+  else sweepPlucked(ranges, now);
   if (labels.length > 40) labels.splice(0, labels.length - 40);
 }
 
@@ -265,6 +329,7 @@ const undo = () => store.undo();
 const clear = () => store.clear();
 function togglePlay() {
   playing = !playing;
+  if (!playing) audio.bowReleaseAll();
   $('play').firstChild.textContent = playing ? 'Pause ' : 'Play ';
 }
 $('undo').onclick = undo;
@@ -286,7 +351,8 @@ window.addEventListener('keyup', (e) => { mouse.shift = e.shiftKey; });
 const scaleSel = $('scale');
 for (const [key, { label }] of Object.entries(SCALES)) scaleSel.add(new Option(label, key));
 scaleSel.onchange = () => { notes = buildNotes(scaleSel.value); };
-$('sound').onchange = (e) => { instrument = e.target.value; };
+$('sound').onchange = (e) => { instrument = e.target.value; audio.bowReleaseAll(); };
+$('clear').addEventListener('click', () => audio.bowReleaseAll());
 
 /** Tempo slider: the loop is 4 beats, so BPM sets how long one sweep takes. */
 function setTempo(bpm) {

@@ -25,15 +25,15 @@ Made by [Ali Ghadimi](https://instagram.com/alighadimi.log) - follow along on In
 | `Z` / **Undo** | Remove the last line |
 | `C` / **Clear** | Remove all lines |
 
-Controls at the bottom: tempo slider (30-120 BPM, i.e. an 8 to 2 second sweep), scale (minor pentatonic, major pentatonic, Hirajoshi, Dorian) and sound (marimba, bell, pluck).
+Controls at the bottom: tempo slider (30-120 BPM, i.e. an 8 to 2 second sweep), scale (minor pentatonic, major pentatonic, Hirajoshi, Dorian) and sound (violin, marimba, bell, pluck; violin is the default).
 
 No camera? You can still play with a mouse: drag to draw a freehand line (hold `Shift` for a straight one) and double-click a line to delete it.
 
 ## How it sounds
 
-- A line plays when the playhead first touches it, at the height where they meet. A straight line plays one note per pass.
-- A freehand line plays along its shape, like a melody. Notes from one line are spaced by a small window (4% of the loop) so a wiggle can't machine-gun.
-- Longer lines ring longer. Lines flash pink and wobble briefly when hit, with the note name shown at the hit point.
+- **Violin (default):** a bowed note. While the playhead travels along a line the bow stays on it, gliding in pitch as the line rises and falls (legato). When the playhead leaves the line, the note releases smoothly. A vertical line is met only for an instant, so it gets a timed note instead, longer for longer lines.
+- **Marimba, bell, pluck:** a line plays when the playhead first touches it, at the height where they meet. A straight line plays one note per pass. A freehand line plays along its shape, like a melody; notes from one line are spaced by a small window (4% of the loop) so a wiggle can't machine-gun. Longer lines ring longer.
+- Lines glow brighter and wobble briefly when hit, with the note name shown at the hit point. Each line's colour depends on its height: low lines are violet-blue, high lines pink to amber.
 
 ## Run locally
 
@@ -50,10 +50,10 @@ Then open http://localhost:8080 (or whatever port is printed) and allow camera a
 ## How it works
 
 - `src/hands.js` - loads MediaPipe Tasks Vision `HandLandmarker` from a CDN (GPU delegate, CPU fallback), tracks two hands, and turns landmarks into a pinch state (thumb tip to index tip distance divided by hand size, with hysteresis) and a smoothed pinch point.
-- `src/sequencer.js` - the pure playhead logic: advancing and wrapping, the x ranges swept between frames (including across the loop seam), which line segments were touched, and the retrigger window.
+- `src/sequencer.js` - the pure playhead logic, including where the playhead meets a line and the bow start/glide/release decisions, plus advancing and wrapping, the x ranges swept between frames (including across the loop seam), which line segments were touched, and the retrigger window.
 - `src/lines.js` - the line store, hit-test for deleting, and drawing (lines, wobble and glow, the playhead, note labels).
 - `src/music.js` - scales over 3 octaves and the screen-height to note mapping.
-- `src/audio.js` - Karplus-Strong plucks plus additive marimba and bell voices, through a little echo and a generated reverb, with a cap on simultaneous voices.
+- `src/audio.js` - a bowed violin voice (detuned saws, body formant filters, delayed vibrato, bow noise), Karplus-Strong plucks plus additive marimba and bell voices, through a little echo and a generated reverb, with a cap on simultaneous voices.
 - `src/geometry.js` - small pure helpers (distances, pinch logic).
 - `src/analytics.js` - guarded Umami usage events (start, camera, hands, lines and notes milestones, engaged time).
 - `src/main.js` - camera, gestures, render loop, controls and the mouse fallback.

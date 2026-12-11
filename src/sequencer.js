@@ -108,3 +108,66 @@ export function polylineLength(pts) {
   for (let i = 1; i < pts.length; i++) len += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
   return len;
 }
+
+/**
+ * Where the vertical playhead at `x` meets a polyline: the heights of every
+ * intersection, and whether the playhead is exactly on a vertical stretch.
+ * @returns {{ys:number[], inside:boolean, minX:number, maxX:number}}
+ */
+export function verticalCrossings(pts, x) {
+  const ys = [];
+  let minX = Infinity;
+  let maxX = -Infinity;
+  for (const p of pts) { minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x); }
+  if (pts.length === 1) return { ys: pts[0].x === x ? [pts[0].y] : [], inside: pts[0].x === x, minX, maxX };
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1];
+    const b = pts[i];
+    if (a.x === b.x) {
+      if (x === a.x) { ys.push(a.y, b.y); }
+      continue;
+    }
+    const lo = Math.min(a.x, b.x);
+    const hi = Math.max(a.x, b.x);
+    if (x >= lo && x <= hi) ys.push(a.y + ((x - a.x) / (b.x - a.x)) * (b.y - a.y));
+  }
+  return { ys, inside: ys.length > 0, minX, maxX };
+}
+
+/**
+ * Decide what a bowed voice on one line should do, for one frame.
+ *
+ * A bowed note sustains while the playhead travels along the line, which only
+ * takes time if the line has width. A vertical line is met for an instant, so
+ * it gets a timed note instead, longer for longer lines.
+ * @param {object} line  needs `bowHeld` (is a bowed voice sounding) and `bowUntil` (timed-note end, ms)
+ * @param {number} now   ms
+ * @param {number} lengthNorm line length as a fraction of the screen diagonal
+ * @returns {{action:'start'|'glide'|'release'|null, y?:number, holdMs?:number}}
+ */
+export function bowDecision(line, x, prevX, now, lengthNorm) {
+  const c = verticalCrossings(line.pts, x);
+  // A "vertical" line: its width is under ~1% of the screen, so the playhead
+  // passes it in a few milliseconds.
+  const narrow = c.maxX - c.minX < 0.01;
+  if (narrow) {
+    if (line.bowHeld && now < line.bowUntil) return { action: null };
+    if (line.bowHeld) return { action: 'release' };
+    return { action: null };
+  }
+  if (c.inside) {
+    // If the stroke folds back on itself the playhead can meet it at several
+    // heights; follow the one nearest the pitch we are already playing so the
+    // note glides instead of jumping.
+    let y = c.ys[0];
+    if (line.bowY !== undefined) {
+      for (const yy of c.ys) if (Math.abs(yy - line.bowY) < Math.abs(y - line.bowY)) y = yy;
+    }
+    return { action: line.bowHeld ? 'glide' : 'start', y };
+  }
+  return { action: line.bowHeld ? 'release' : null };
+}
+
+/** Duration in ms of a bowed note on a (near-)vertical line: 0.35 s up to 1.6 s by length. */
+export const verticalBowMs = (lengthNorm) => 1000 * (0.35 + 1.25 * Math.min(1, lengthNorm / 0.5));
+
